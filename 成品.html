@@ -1,0 +1,1775 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>古卷寻踪 · 汉字源流解谜</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+    body {
+      background: radial-gradient(circle at 50% 30%, #2a1e0f, #120c06 85%);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      font-family: 'KaiTi', '楷体', 'STKaiti', '华文楷体', serif;
+      overflow: hidden;
+    }
+    .game-wrapper {
+      width: 1220px;
+      height: 740px;
+      background: #24180c;
+      border-radius: 20px;
+      box-shadow: 0 25px 60px rgba(0,0,0,0.85), 0 0 0 2px #7a5e38, inset 0 0 50px rgba(220,180,100,0.18);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 12px;
+      position: relative;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border-radius: 12px;
+      box-shadow: inset 0 0 35px #00000088;
+      cursor: grab;
+      background: #d8c5a3;
+    }
+    canvas:active { cursor: grabbing; }
+  </style>
+</head>
+<body>
+<div class="game-wrapper">
+  <canvas id="gameCanvas" width="1160" height="680"></canvas>
+</div>
+<script>
+(function () {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = 1160, H = 680;
+
+  // ==================== 图片资源 ====================
+  const imagePaths = {
+    cover: 'img/cover.png',
+    map: 'img/主地图.png',
+    bg1: 'img/背景.第一关.殷墟卜骨.png',
+    bg2: 'img/背景.第二关.青铜铭文.png',
+    bg3: 'img/背景.第三关.秦篆石碣.png',
+    bg4: 'img/背景.第四关.汉简遗篇.png',
+    bg5: 'img/背景.第五关.墨帖承书.png',
+    inkRoller: 'img/墨辊.png',
+    inkRollerLow: 'img/墨辊.少墨.png',
+    oracle日: 'img/甲骨文.日.png',
+    oracle月: 'img/甲骨文.月.png',
+    oracle山: 'img/甲骨文.山.png',
+    oracle水: 'img/甲骨文.水.png',
+    oracle禾: 'img/甲骨文.禾.png',
+    oracle雨: 'img/甲骨文.雨.png',
+    bronze豹: 'img/青铜铭文.豹.png',
+    bronze背: 'img/青铜铭文.背.png',
+    bronze庇: 'img/青铜铭文.庇.png',
+    bronze臭: 'img/青铜铭文.臭.png',
+    bronze兔: 'img/青铜铭文.兔.png',
+    bronze鼎: 'img/青铜铭文.鼎.png',
+    seal滨: 'img/小篆.滨.png',
+    seal何: 'img/小篆.何.png',
+    seal瓜: 'img/小篆.瓜.png',
+    seal存: 'img/小篆.存.png',
+    seal柜: 'img/小篆.柜.png',
+    seal撑: 'img/小篆.撑.png',
+    li对: 'img/隶书.对.png',
+    li酒: 'img/隶书.酒.png',
+    li当: 'img/隶书.当.png',
+    li歌: 'img/隶书.歌.png',
+    li人: 'img/隶书.人.png',
+    li生: 'img/隶书.生.png',
+    li几: 'img/隶书.几.png',
+    li何: 'img/隶书.何.png',
+    kai天: 'img/楷书.天.png',
+    kai地: 'img/楷书.地.png',
+    kai玄: 'img/楷书.玄.png',
+    kai黄: 'img/楷书.黄.png',
+    kai宇: 'img/楷书.宇.png',
+    kai宙: 'img/楷书.宙.png',
+    kai洪: 'img/楷书.洪.png',
+    kai荒: 'img/楷书.荒.png'
+  };
+
+  const images = {};
+  for (const [key, src] of Object.entries(imagePaths)) {
+    const img = new Image();
+    img.onerror = () => console.warn('图片加载失败:', src);
+    img.src = src;
+    images[key] = img;
+  }
+
+  // ==================== 背景音乐（修复路径 + 多事件解锁） ====================
+  const bgm = new Audio('audio/背景音乐.mp3');
+  bgm.loop = true;
+  bgm.volume = 0.55;
+  bgm.preload = 'auto';
+  let bgmEnabled = true;
+  let bgmStarted = false;
+
+  function tryPlayBgm() {
+    if (!bgmEnabled) return;
+    if (bgm.paused) {
+      bgm.play().then(() => {
+        bgmStarted = true;
+      }).catch((err) => {
+        console.warn('BGM 播放等待用户交互:', err);
+      });
+    }
+  }
+
+  // 多重交互解锁自动播放
+  ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'click'].forEach(evt => {
+    window.addEventListener(evt, () => {
+      if (bgmEnabled && !bgmStarted) tryPlayBgm();
+    }, { once: false });
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && bgmEnabled) tryPlayBgm();
+  });
+
+  // ==================== 全局状态 ====================
+  let scene = 'cover';
+  let currentLevel = 1;
+  let unlockedLevel = 1;
+  let perfectFlags = { 1: false, 2: false, 3: false, 4: false, 5: false };
+
+  const scrollX = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  const MAX_SCROLL = 300;
+  let dragging = false;
+  let dragStartMouseX = 0;
+  let dragStartScroll = 0;
+  let timeAcc = 0; // 动画计时
+
+  let ui = {
+    backpack: false,
+    backpackSelected: null,
+    note: false,
+    library: false,
+    settings: false,
+    modal: null,
+    endingDetail: null,
+    toast: '',
+    toastUntil: 0,
+    failCount: 0
+  };
+
+  function shuffleArr(arr) {
+    const a = [...arr];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  let st = {
+    matched: new Set(),
+    selectedOracle: -1,
+    traced: new Set(),
+    activeTrace: -1,
+    traceCoverage: 0,
+    traceOptions: [],
+    rubbed: new Set(),
+    activeStone: -1,
+    inkAmount: 0,
+    rollerInk: 0,
+    rollerX: 255,
+    rollerY: 330,
+    rollerDragging: false,
+    lastRollerX: 255,
+    bambooOrder: [3, 7, 0, 5, 1, 6, 2, 4],
+    draggingBamboo: -1,
+    bambooSolved: false,
+    hiddenXiFound: false,
+    kaiSlotOrder: [4, 0, 7, 2, 5, 1, 6, 3],
+    collectedKai: new Set(),
+    codeSeq: [],
+    codeSolved: false
+  };
+
+  // ==================== 关卡数据 ====================
+  const levelData = {
+    1: {
+      title: '第一关 · 殷墟卜骨【甲骨文】',
+      bg: 'bg1',
+      chars: ['日', '月', '山', '水', '禾', '雨'],
+      keys: ['oracle日', 'oracle月', 'oracle山', 'oracle水', 'oracle禾', 'oracle雨'],
+      desc: {
+        '日': '外框作圆形或椭圆，中加一点一横，取象太阳之形。',
+        '月': '作缺月之形，弯月中加一竖或一点表示月光。',
+        '山': '三个山峰并立，中峰高、两侧低。',
+        '水': '中画为水流，两侧短线表示水花。',
+        '禾': '上部像下垂谷穗，中部像叶，下部像根。',
+        '雨': '天穹之下水滴垂落，象雨滴从天而降。'
+      },
+      enterText: '龟甲牛骨铺陈，岩壁刻着日、月、山、水、禾、雨。先看清象形模样，再与现代汉字配对。',
+      passText: '六枚符文归位。骨上的字原是画，画的是山川、是天时、是一年的收成。',
+      knowledge: '甲骨文是殷商王室占卜时契刻在龟甲、兽骨上的文字，以象形为主体，笔画瘦硬，多直线与方折，是汉字目前可见最早的成熟形态。'
+    },
+    2: {
+      title: '第二关 · 青铜铭文【金文】',
+      bg: 'bg2',
+      chars: ['豹', '背', '庇', '臭', '兔', '鼎'],
+      keys: ['bronze豹', 'bronze背', 'bronze庇', 'bronze臭', 'bronze兔', 'bronze鼎'],
+      desc: {
+        '豹': '本义为猛兽之名，身形斑纹修长。源流：金文写豹，重在长身与斑纹。',
+        '背': '本义为脊背，人与兽身后之部。源流：从肉从北，北本为背，以方位取意。',
+        '庇': '本义为遮蔽、护佑。源流：从广，广是屋宇之形，屋下可容，故有庇护意。',
+        '臭': '本义为嗅、以鼻辨气。源流：从自从犬，犬鼻最灵，故以犬会嗅意。',
+        '兔': '本义为兔，长耳短尾之兽。源流：金文兔字多以侧面取形，耳长而后曳。',
+        '鼎': '本义为三足两耳的青铜炊器。源流：鼎是商周礼器之重，写其腹、其足、其耳。'
+      },
+      distractors: {
+        '豹': ['豺', '貂', '貌'],
+        '背': ['脊', '北', '肩'],
+        '庇': ['佑', '护', '庥'],
+        '臭': ['嗅', '香', '息'],
+        '兔': ['免', '逸', '冤'],
+        '鼎': ['鼐', '鬲', '釜']
+      },
+      enterText: '青铜上铸刻的字，最早都是照着实物画的。先照着灰色字形描一遍，手熟了，才认得出。',
+      passText: '六枚铭文拓定。铜上的字比骨上饱满，笔画里还留着浇铸时的温度。',
+      knowledge: '金文（钟鼎文）铸刻于青铜器上，商周时期通行，笔画饱满肥厚、线条圆转连绵，内容多为祭祀、征伐、赏赐与册命。'
+    },
+    3: {
+      title: '第三关 · 秦篆石碣【小篆】',
+      bg: 'bg3',
+      chars: ['滨', '何', '瓜', '存', '柜', '撑'],
+      keys: ['seal滨', 'seal何', 'seal瓜', 'seal存', 'seal柜', 'seal撑'],
+      desc: {
+        '滨': '形声，从水宾声，指水边、岸畔。',
+        '何': '形声，从人可声，本义担荷，后作疑问词。',
+        '瓜': '象形，像藤上垂挂的瓜果，本义瓜果。',
+        '存': '会意，从才从子，护持幼子，意为存留保全。',
+        '柜': '形声，从木巨声，本义收纳物品的木柜。',
+        '撑': '形声，从手掌声，用手抵住、支撑。'
+      },
+      enterText: '秦汉之间，简牍传文。直接点击场景中的发亮石刻进入拓印：先在左侧墨盘蘸墨，再把墨辊移到右侧石刻滚动上墨。',
+      passText: '拓片成型。一纸墨拓，让石刻文字跨越时光，在世间之间流传。',
+      knowledge: '拓印是我国古老的文字复制技术，以墨辊在石刻上均匀施墨，覆纸捶拓，复刻碑刻文字，是保存古籍、传播文字的重要方式。'
+    },
+    4: {
+      title: '第四关 · 汉简遗篇【隶书】',
+      bg: 'bg4',
+      chars: ['对', '酒', '当', '歌', '人', '生', '几', '何'],
+      keys: ['li对', 'li酒', 'li当', 'li歌', 'li人', 'li生', 'li几', 'li何'],
+      desc: {
+        '对': '对酒当歌，人生几何。感叹时光流转。',
+        '酒': '对酒当歌，人生几何。',
+        '当': '对酒当歌，人生几何。',
+        '歌': '对酒当歌，人生几何。',
+        '人': '对酒当歌，人生几何。',
+        '生': '对酒当歌，人生几何。',
+        '几': '对酒当歌，人生几何。',
+        '何': '对酒当歌，人生几何。',
+        '对酒当歌，人生几何': '出自汉魏诗文，感叹时光流转，抒发心中感怀。'
+      },
+      enterText: '隶书起于战国，兴盛于汉。笔画由圆转趋于平直。收集竹简碎片，在排序台排成“对酒当歌，人生几何”。',
+      passText: '简册成卷，字句通顺。隶书一变古文字形态，成为古今文字的分水岭。',
+      knowledge: '隶书打破小篆圆对称线条，笔画趋于平直、增加波磔，书写效率大幅提升，是划分古文字与今文字的分水岭。'
+    },
+    5: {
+      title: '第五关 · 墨帖承书【楷书】',
+      bg: 'bg5',
+      chars: ['天', '地', '玄', '黄', '宇', '宙', '洪', '荒'],
+      keys: ['kai天', 'kai地', 'kai玄', 'kai黄', 'kai宇', 'kai宙', 'kai洪', 'kai荒'],
+      desc: {
+        '天': '至高在上，指苍穹。',
+        '地': '承载万物，指厚土。',
+        '玄': '幽深之色，指代天色。',
+        '黄': '土地之色，指代大地。',
+        '宇': '上下四方，指空间。',
+        '宙': '古往今来，指时间。',
+        '洪': '广大浩荡。',
+        '荒': '辽远无垠。'
+      },
+      enterText: '篆隶之后，笔画归于端整。案头散落八枚楷书符文，收录后依次点击“天地玄黄，宇宙洪荒”解锁古卷。',
+      passText: '帖成卷合，楷法定型。一笔一画端端正正，把千年字路收进这卷古纸。',
+      knowledge: '楷书由隶书演变而来，历经魏晋发展，至隋唐趋于成熟，笔画规整、结构端平，成为后世通行的标准字体。'
+    }
+  };
+
+  // ==================== 辅助函数 ====================
+  function toast(msg, ms = 2400) {
+    ui.toast = msg;
+    ui.toastUntil = Date.now() + ms;
+  }
+
+  function resetLevel(level) {
+    ui.failCount = 0;
+    ui.modal = null;
+    ui.backpackSelected = null;
+    if (level === 1) {
+      st.matched = new Set();
+      st.selectedOracle = -1;
+    } else if (level === 2) {
+      st.traced = new Set();
+      st.activeTrace = -1;
+      st.traceCoverage = 0;
+      st.traceOptions = [];
+    } else if (level === 3) {
+      st.rubbed = new Set();
+      st.activeStone = -1;
+      st.inkAmount = 0;
+      st.rollerInk = 0;
+      st.rollerX = 255;
+      st.rollerY = 330;
+      st.rollerDragging = false;
+      st.lastRollerX = 255;
+    } else if (level === 4) {
+      let arr = shuffleArr([0, 1, 2, 3, 4, 5, 6, 7]);
+      if (arr.every((v, i) => v === i)) arr = [3, 7, 0, 5, 1, 6, 2, 4];
+      st.bambooOrder = arr;
+      st.draggingBamboo = -1;
+      st.bambooSolved = false;
+      st.hiddenXiFound = false;
+    } else if (level === 5) {
+      let arr = shuffleArr([0, 1, 2, 3, 4, 5, 6, 7]);
+      if (arr.every((v, i) => v === i)) arr = [4, 0, 7, 2, 5, 1, 6, 3];
+      st.kaiSlotOrder = arr;
+      st.collectedKai = new Set();
+      st.codeSeq = [];
+      st.codeSolved = false;
+    }
+  }
+
+  function completeLevel(level) {
+    perfectFlags[level] = true;
+    if (level < 5) {
+      unlockedLevel = Math.max(unlockedLevel, level + 1);
+      ui.modal = {
+        type: 'pass',
+        level,
+        title: `关卡 ${level} 通关`,
+        passText: levelData[level].passText,
+        knowledge: levelData[level].knowledge,
+        nextBtn: '返回主地图'
+      };
+    } else {
+      ui.modal = null;
+      scene = 'ending';
+    }
+  }
+
+  function drawImageFit(img, x, y, w, h) {
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, x, y, w, h);
+    } else {
+      ctx.fillStyle = '#b8a27a';
+      ctx.fillRect(x, y, w, h);
+    }
+  }
+
+  function drawScrollBackground(bgKey, sx) {
+    const img = images[bgKey];
+    const drawW = W * 1.35;
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, -sx, 0, drawW, H);
+    } else {
+      ctx.fillStyle = '#cbb58d';
+      ctx.fillRect(0, 0, W, H);
+    }
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, 'rgba(30,20,10,0.28)');
+    grad.addColorStop(0.25, 'rgba(0,0,0,0)');
+    grad.addColorStop(0.8, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(30,20,10,0.4)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function drawTopProgress(total, done) {
+    const gap = 10;
+    const w = 42, h = 18;
+    const startX = W / 2 - (total * (w + gap) - gap) / 2;
+    for (let i = 0; i < total; i++) {
+      ctx.fillStyle = i < done ? '#d8a84a' : 'rgba(40,28,16,0.65)';
+      ctx.fillRect(startX + i * (w + gap), 52, w, h);
+      ctx.strokeStyle = '#f2e2c2';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(startX + i * (w + gap), 52, w, h);
+    }
+  }
+
+  function drawBtn(x, y, w, h, text, bg = '#6d583c', fg = '#f8ecd4') {
+    ctx.save();
+    ctx.fillStyle = bg;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 10;
+    ctx.fillRect(x, y, w, h);
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#d4b47c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = fg;
+    ctx.font = 'bold 20px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + w / 2, y + h / 2 + 1);
+    ctx.restore();
+  }
+
+  function inRect(mx, my, x, y, w, h) {
+    return mx >= x && mx <= x + w && my >= y && my <= y + h;
+  }
+
+  // ==================== 封面 ====================
+  function drawCover() {
+    if (images.cover.complete && images.cover.naturalWidth > 0) {
+      ctx.drawImage(images.cover, 0, 0, W, H);
+    } else {
+      ctx.fillStyle = '#3a2a18';
+      ctx.fillRect(0, 0, W, H);
+    }
+    ctx.fillStyle = 'rgba(20,12,5,0.45)';
+    ctx.fillRect(0, 0, W, H);
+
+    // 卷轴装饰角
+    drawCornerOrnaments();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f5e2b8';
+    ctx.font = 'bold 60px "KaiTi","楷体",serif';
+    ctx.shadowColor = '#ffcc66';
+    ctx.shadowBlur = 20;
+    ctx.fillText('古卷寻踪 · 汉字源流解谜', W / 2, 220);
+    ctx.shadowBlur = 0;
+
+    ctx.font = '24px "KaiTi","楷体",serif';
+    ctx.fillStyle = '#dfc89c';
+    ctx.fillText('甲骨 · 金文 · 小篆 · 隶书 · 楷书 —— 五处时空，一条文脉', W / 2, 290);
+
+    // 呼吸光效按钮
+    const pulse = Math.sin(timeAcc * 0.004) * 0.08 + 1;
+    ctx.save();
+    ctx.translate(W / 2, 450);
+    ctx.scale(pulse, pulse);
+    drawBtn(-130, -31, 260, 62, '展开古卷（开始）', '#8a4b2c');
+    ctx.restore();
+
+    ctx.font = '18px "KaiTi","楷体",serif';
+    ctx.fillStyle = '#cbb890';
+    ctx.fillText('提示：点击任意区域开启背景音乐', W / 2, H - 36);
+  }
+
+  function drawCornerOrnaments() {
+    ctx.strokeStyle = 'rgba(218,168,74,0.5)';
+    ctx.lineWidth = 3;
+    const d = 40;
+    ctx.strokeRect(d, d, W - 2 * d, H - 2 * d);
+    ctx.strokeStyle = 'rgba(218,168,74,0.25)';
+    ctx.strokeRect(d + 8, d + 8, W - 2 * (d + 8), H - 2 * (d + 8));
+  }
+
+  // ==================== 主地图 ====================
+  function drawMap() {
+    if (images.map.complete && images.map.naturalWidth > 0) {
+      ctx.drawImage(images.map, 0, 0, W, H);
+      ctx.fillStyle = 'rgba(20,12,5,0.28)';
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      ctx.fillStyle = '#c7b089';
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#2c1c0c';
+    ctx.font = 'bold 42px "KaiTi","楷体",serif';
+    ctx.fillText('古卷时空节点', W / 2, 80);
+
+    const nodes = [
+      { id: 1, x: 180, y: 300, name: '殷墟卜骨', sub: '甲骨文' },
+      { id: 2, x: 380, y: 430, name: '青铜铭文', sub: '金文' },
+      { id: 3, x: 580, y: 280, name: '秦篆石碣', sub: '小篆' },
+      { id: 4, x: 780, y: 440, name: '汉简遗篇', sub: '隶书' },
+      { id: 5, x: 970, y: 310, name: '墨帖承书', sub: '楷书' }
+    ];
+
+    // 连接线
+    ctx.beginPath();
+    ctx.setLineDash([8, 8]);
+    ctx.strokeStyle = 'rgba(90,65,35,0.5)';
+    ctx.lineWidth = 3;
+    nodes.forEach((n, idx) => {
+      if (idx === 0) ctx.moveTo(n.x, n.y);
+      else ctx.lineTo(n.x, n.y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    nodes.forEach(n => {
+      const unlocked = n.id <= unlockedLevel;
+      const pulse = unlocked ? (Math.sin(timeAcc * 0.005 + n.id) * 3) : 0;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, 52 + pulse, 0, Math.PI * 2);
+      ctx.fillStyle = unlocked ? (perfectFlags[n.id] ? '#9b6a32' : '#6b5a3e') : '#4a4034';
+      ctx.shadowColor = unlocked ? '#ffd67a' : '#000';
+      ctx.shadowBlur = unlocked ? 18 : 10;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = perfectFlags[n.id] ? '#f0c860' : (unlocked ? '#d8c092' : '#777');
+      ctx.stroke();
+
+      ctx.fillStyle = unlocked ? '#fff3d6' : '#aaa';
+      ctx.font = 'bold 23px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(unlocked ? n.name : '🔒', n.x, n.y - 8);
+      ctx.font = '15px "KaiTi","楷体",serif';
+      ctx.fillText(unlocked ? (perfectFlags[n.id] ? '✓ 已通关' : n.sub) : '未解锁', n.x, n.y + 22);
+      ctx.restore();
+    });
+
+    const doneCount = [1, 2, 3, 4, 5].filter(i => perfectFlags[i]).length;
+    ctx.fillStyle = 'rgba(35,22,10,0.82)';
+    ctx.fillRect(W / 2 - 200, H - 56, 400, 28);
+    ctx.fillStyle = '#d8a84a';
+    ctx.fillRect(W / 2 - 200, H - 56, 400 * (doneCount / 5), 28);
+    ctx.fillStyle = '#fff3d6';
+    ctx.font = '18px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`古卷复原总进度：${doneCount}/5`, W / 2, H - 42);
+  }
+
+  // ==================== 第一关 ====================
+  function drawLevel1() {
+    drawScrollBackground(levelData[1].bg, scrollX[1]);
+    drawTopProgress(6, st.matched.size);
+    drawLevelHeader(levelData[1].title);
+
+    for (let i = 0; i < 6; i++) {
+      const x = 140 + i * 145 - scrollX[1];
+      const y = 235 + (i % 2) * 44;
+      if (x < -80 || x > W + 80) continue;
+      const done = st.matched.has(i);
+      ctx.save();
+      ctx.fillStyle = done ? 'rgba(218,168,74,0.35)' : (st.selectedOracle === i ? 'rgba(255,230,160,0.55)' : 'rgba(60,40,20,0.28)');
+      ctx.fillRect(x - 52, y - 58, 104, 116);
+      ctx.strokeStyle = done ? '#f0c860' : '#e0c898';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 52, y - 58, 104, 116);
+      ctx.restore();
+
+      drawImageFit(images[levelData[1].keys[i]], x - 46, y - 50, 92, 92);
+
+      ctx.fillStyle = '#2b1b0c';
+      ctx.font = 'bold 22px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(done ? levelData[1].chars[i] : '？', x, y + 56);
+    }
+
+    ctx.fillStyle = 'rgba(35,22,10,0.72)';
+    ctx.fillRect(90, 440, W - 180, 150);
+    ctx.strokeStyle = '#d4b47c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(90, 440, W - 180, 150);
+
+    ctx.fillStyle = '#f5e2b8';
+    ctx.font = '22px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('甲骨匹配台：先点上方甲骨文字形，再点下方对应现代汉字', W / 2, 472);
+
+    const shuffled = ['山', '水', '日', '禾', '月', '雨'];
+    shuffled.forEach((ch, idx) => {
+      const bx = 175 + idx * 140;
+      const by = 505;
+      const idxInLevel = levelData[1].chars.indexOf(ch);
+      const done = st.matched.has(idxInLevel);
+      drawBtn(bx, by, 96, 54, ch, done ? '#3e5a3e' : '#6d583c');
+    });
+
+    drawBtn(30, H - 70, 110, 42, '提示');
+  }
+
+  function drawLevelHeader(title) {
+    ctx.fillStyle = 'rgba(20,12,6,0.55)';
+    ctx.fillRect(W / 2 - 180, 12, 360, 32);
+    ctx.fillStyle = '#f0c860';
+    ctx.font = 'bold 20px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, W / 2, 29);
+  }
+
+  // ==================== 第二关 ====================
+  function drawLevel2() {
+    drawScrollBackground(levelData[2].bg, scrollX[2]);
+    drawTopProgress(6, st.traced.size);
+    drawLevelHeader(levelData[2].title);
+
+    for (let i = 0; i < 6; i++) {
+      const x = 140 + i * 150 - scrollX[2];
+      const y = 230 + (i % 2) * 90;
+      if (x < -100 || x > W + 100) continue;
+      const done = st.traced.has(i);
+      ctx.save();
+      ctx.globalAlpha = done ? 0.35 : 1;
+      drawImageFit(images[levelData[2].keys[i]], x - 54, y - 54, 108, 108);
+      ctx.restore();
+
+      ctx.fillStyle = '#3b2b18';
+      ctx.font = 'bold 20px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(done ? '✓ 已识读' : '可描摹', x, y + 76);
+    }
+
+    if (st.activeTrace >= 0) {
+      const idx = st.activeTrace;
+      const ch = levelData[2].chars[idx];
+      ctx.fillStyle = 'rgba(20,13,6,0.9)';
+      ctx.fillRect(140, 110, W - 280, 470);
+      ctx.strokeStyle = '#d4b47c';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(140, 110, W - 280, 470);
+
+      ctx.fillStyle = '#f5e2b8';
+      ctx.font = 'bold 28px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`描摹台：顺着灰笔按住鼠标左键描摹「${ch}」`, W / 2, 155);
+
+      ctx.fillStyle = '#e8d8bc';
+      ctx.fillRect(420, 180, 320, 240);
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      drawImageFit(images[levelData[2].keys[idx]], 440, 190, 280, 220);
+      ctx.restore();
+      ctx.save();
+      ctx.globalAlpha = st.traceCoverage / 100;
+      drawImageFit(images[levelData[2].keys[idx]], 440, 190, 280, 220);
+      ctx.restore();
+
+      ctx.fillStyle = '#4a3a26';
+      ctx.fillRect(830, 190, 26, 220);
+      ctx.fillStyle = st.traceCoverage >= 85 ? '#f0c860' : '#c9a450';
+      ctx.fillRect(830, 190 + 220 * (1 - st.traceCoverage / 100), 26, 220 * (st.traceCoverage / 100));
+      ctx.fillStyle = '#f5e2b8';
+      ctx.font = '18px "KaiTi","楷体",serif';
+      ctx.fillText(`覆盖率 ${Math.round(st.traceCoverage)}%`, 843, 435);
+
+      if (st.traceCoverage >= 85) {
+        ctx.fillStyle = '#f5e2b8';
+        ctx.font = '22px "KaiTi","楷体",serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('描摹定稿！请选出这是哪个字：', W / 2, 465);
+
+        if (st.traceOptions.length !== 4) {
+          st.traceOptions = shuffleArr([ch, ...levelData[2].distractors[ch]]);
+        }
+
+        st.traceOptions.forEach((opt, i) => {
+          const bx = 360 + (i % 2) * 220;
+          const by = 490 + Math.floor(i / 2) * 42;
+          drawBtn(bx, by, 190, 36, opt, '#7b5e3c');
+        });
+      }
+
+      drawBtn(170, 125, 86, 34, '退出', '#8a4b2c');
+    }
+  }
+
+  // ==================== 第三关 ====================
+  function drawLevel3() {
+    drawScrollBackground(levelData[3].bg, scrollX[3]);
+    drawTopProgress(6, st.rubbed.size);
+    drawLevelHeader(levelData[3].title);
+
+    ctx.fillStyle = '#f5e2b8';
+    ctx.font = 'bold 22px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('点击场景中的石刻直接进入拓印', W / 2, 120);
+
+    for (let i = 0; i < 6; i++) {
+      const x = 170 + i * 150 - scrollX[3];
+      const y = 310 + (i % 2) * 70;
+      if (x < -100 || x > W + 100) continue;
+      const done = st.rubbed.has(i);
+
+      ctx.fillStyle = done ? 'rgba(70,60,45,0.5)' : 'rgba(150,130,100,0.75)';
+      ctx.fillRect(x - 55, y - 65, 110, 130);
+      ctx.strokeStyle = done ? '#7ec850' : '#d8c092';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 55, y - 65, 110, 130);
+
+      ctx.save();
+      ctx.globalAlpha = done ? 0.5 : 0.92;
+      drawImageFit(images[levelData[3].keys[i]], x - 42, y - 52, 84, 84);
+      ctx.restore();
+
+      ctx.fillStyle = '#2b1b0c';
+      ctx.font = 'bold 20px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(done ? `✓ ${levelData[3].chars[i]}` : '点击拓印', x, y + 56);
+    }
+
+    if (st.activeStone >= 0) {
+      const idx = st.activeStone;
+      const ch = levelData[3].chars[idx];
+
+      ctx.fillStyle = 'rgba(20,13,6,0.92)';
+      ctx.fillRect(130, 108, W - 260, 480);
+      ctx.strokeStyle = '#d4b47c';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(130, 108, W - 260, 480);
+
+      ctx.fillStyle = '#f5e2b8';
+      ctx.font = 'bold 26px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`拓印石刻：「${ch}」—— 左侧墨盘蘸墨，再把墨辊移到右侧石刻滚动上墨`, W / 2, 150);
+
+      ctx.fillStyle = '#3a2e20';
+      ctx.fillRect(190, 210, 190, 210);
+      ctx.strokeStyle = '#d4b47c';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(190, 210, 190, 210);
+
+      ctx.fillStyle = '#1a1410';
+      ctx.beginPath();
+      ctx.ellipse(285, 320, 68, 54, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f5e2b8';
+      ctx.font = '18px "KaiTi","楷体",serif';
+      ctx.fillText('墨盘（按住搓动蘸墨）', 285, 425);
+
+      ctx.fillStyle = '#d8a84a';
+      ctx.font = 'bold 20px "KaiTi","楷体",serif';
+      ctx.fillText(`墨辊蘸墨：${Math.round(st.rollerInk)}%`, 285, 455);
+      ctx.fillStyle = '#4a3a26';
+      ctx.fillRect(215, 468, 140, 14);
+      ctx.fillStyle = st.rollerInk >= 50 ? '#7ec850' : '#d89a40';
+      ctx.fillRect(215, 468, 140 * (st.rollerInk / 100), 14);
+
+      ctx.fillStyle = '#bfb093';
+      ctx.fillRect(450, 190, 390, 250);
+      ctx.save();
+      ctx.globalAlpha = 0.22 + (st.inkAmount / 100) * 0.78;
+      drawImageFit(images[levelData[3].keys[idx]], 480, 202, 330, 226);
+      ctx.restore();
+
+      ctx.fillStyle = '#4a3a26';
+      ctx.fillRect(885, 195, 26, 230);
+      const inkGood = st.inkAmount >= 60 && st.inkAmount <= 85;
+      ctx.fillStyle = inkGood ? '#7ec850' : '#d89a40';
+      ctx.fillRect(885, 195 + 230 * (1 - st.inkAmount / 100), 26, 230 * (st.inkAmount / 100));
+      ctx.fillStyle = '#f5e2b8';
+      ctx.font = '18px "KaiTi","楷体",serif';
+      ctx.fillText(`石刻墨量 ${Math.round(st.inkAmount)}%`, 865, 450);
+      ctx.fillText('最佳：60%~85%', 865, 478);
+
+      const rollerKey = st.rollerInk >= 35 ? 'inkRoller' : 'inkRollerLow';
+      drawImageFit(images[rollerKey], st.rollerX - 48, st.rollerY - 24, 96, 48);
+
+      drawBtn(520, 475, 190, 48, '拓取', '#8a4b2c');
+      drawBtn(160, 130, 84, 34, '退出', '#8a4b2c');
+    }
+  }
+
+  // ==================== 第四关 ====================
+  function drawLevel4() {
+    drawScrollBackground(levelData[4].bg, scrollX[4]);
+    drawLevelHeader(levelData[4].title);
+
+    ctx.fillStyle = '#f5e2b8';
+    ctx.font = 'bold 25px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('竹简排序台：拖拽下方竹简，排成「对酒当歌，人生几何」', W / 2, 110);
+
+    if (!st.hiddenXiFound) {
+      const xiX = 920 - scrollX[4], xiY = 390;
+      ctx.fillStyle = '#c9a450';
+      ctx.beginPath();
+      ctx.arc(xiX, xiY, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2b1b0c';
+      ctx.font = 'bold 24px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('息', xiX, xiY);
+    }
+
+    for (let i = 0; i < 8; i++) {
+      const charIdx = st.bambooOrder[i];
+      const x = 170 + i * 104;
+      const y = 285;
+      ctx.save();
+      ctx.fillStyle = st.bambooSolved ? '#b6a164' : '#cdb684';
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur = 8;
+      ctx.fillRect(x - 38, y - 80, 76, 160);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#5a4428';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 38, y - 80, 76, 160);
+      ctx.restore();
+
+      drawImageFit(images[levelData[4].keys[charIdx]], x - 32, y - 58, 64, 64);
+
+      ctx.fillStyle = '#2b1b0c';
+      ctx.font = 'bold 22px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(levelData[4].chars[charIdx], x, y + 42);
+    }
+
+    if (st.bambooSolved) {
+      ctx.fillStyle = '#3e5a3e';
+      ctx.font = 'bold 30px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('✓ 竹简已串成卷册', W / 2, 500);
+    } else {
+      drawBtn(W / 2 - 110, 480, 220, 52, '自动校验排序', '#8a4b2c');
+    }
+  }
+
+  // ==================== 第五关 ====================
+  function drawLevel5() {
+    drawScrollBackground(levelData[5].bg, scrollX[5]);
+    drawTopProgress(8, st.collectedKai.size);
+    drawLevelHeader(levelData[5].title);
+
+    for (let slot = 0; slot < 8; slot++) {
+      const charIdx = st.kaiSlotOrder[slot];
+      const x = 150 + (slot % 4) * 225 - scrollX[5] * 0.7;
+      const y = 210 + Math.floor(slot / 4) * 155;
+      const collected = st.collectedKai.has(charIdx);
+
+      ctx.save();
+      ctx.fillStyle = collected ? 'rgba(218,168,74,0.28)' : 'rgba(40,25,12,0.35)';
+      ctx.fillRect(x - 52, y - 52, 104, 104);
+      ctx.strokeStyle = collected ? '#f0c860' : '#e0c898';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 52, y - 52, 104, 104);
+      ctx.restore();
+
+      drawImageFit(images[levelData[5].keys[charIdx]], x - 44, y - 44, 88, 88);
+
+      ctx.fillStyle = '#2b1b0c';
+      ctx.font = 'bold 20px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(collected ? '已收录' : '可收录', x, y + 68);
+    }
+
+    ctx.fillStyle = 'rgba(35,22,10,0.78)';
+    ctx.fillRect(160, 500, W - 320, 120);
+    ctx.strokeStyle = '#d4b47c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(160, 500, W - 320, 120);
+
+    ctx.fillStyle = '#f5e2b8';
+    ctx.font = 'bold 24px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('古卷密码门：按顺序点击已收录符文 → 天地玄黄，宇宙洪荒', W / 2, 535);
+
+    ctx.font = 'bold 28px "KaiTi","楷体",serif';
+    ctx.fillStyle = '#f0c860';
+    ctx.fillText(st.codeSeq.join('  ') || '（等待入位）', W / 2, 585);
+
+    levelData[5].chars.forEach((ch, i) => {
+      if (!st.collectedKai.has(i)) return;
+      const bx = 210 + i * 95;
+      drawBtn(bx, 610, 66, 40, ch, '#6d583c');
+    });
+
+    drawBtn(W - 150, 610, 90, 40, '撤回', '#8a4b2c');
+  }
+
+  // ==================== 结局总展示页（优化版） ====================
+  function drawEnding() {
+    if (images.bg5.complete && images.bg5.naturalWidth > 0) {
+      ctx.drawImage(images.bg5, 0, 0, W, H);
+    } else {
+      ctx.fillStyle = '#3a2c1b';
+      ctx.fillRect(0, 0, W, H);
+    }
+    ctx.fillStyle = 'rgba(16,10,5,0.88)';
+    ctx.fillRect(0, 0, W, H);
+
+    drawCornerOrnaments();
+
+    const allPerfect = [1, 2, 3, 4, 5].every(k => perfectFlags[k]);
+    const doneCount = [1, 2, 3, 4, 5].filter(i => perfectFlags[i]).length;
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f0c860';
+    ctx.font = 'bold 46px "KaiTi","楷体",serif';
+    ctx.shadowColor = '#ffbb33';
+    ctx.shadowBlur = 18;
+    ctx.fillText(allPerfect ? '完美结局 · 汉字源流总图谱' : '主线通关 · 古卷初步修复', W / 2, 68);
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = '#f5e2b8';
+    ctx.font = '21px "KaiTi","楷体",serif';
+    wrapCentered(
+      allPerfect
+        ? '源流相接，文脉永续。你读懂了先民写在时光里的文字，五处时空连成一条文脉。点击下方卡片查看各体收集详情。'
+        : '古卷已初步修复。尚有部分关卡未达成完美收集，可返回主地图补全。',
+      W / 2, 112, 980, 30
+    );
+
+    const stamps = [
+      { name: '殷墟卜骨', sub: '甲骨文', y: 190 },
+      { name: '青铜铭文', sub: '金文', y: 235 },
+      { name: '秦篆石碣', sub: '小篆', y: 280 },
+      { name: '汉简遗篇', sub: '隶书', y: 325 },
+      { name: '墨帖承书', sub: '楷书', y: 370 }
+    ];
+    stamps.forEach((s, idx) => {
+      const lv = idx + 1;
+      const ok = perfectFlags[lv];
+      ctx.fillStyle = ok ? 'rgba(125,92,40,0.82)' : 'rgba(65,52,38,0.82)';
+      ctx.fillRect(170, s.y - 16, 820, 32);
+      ctx.strokeStyle = ok ? '#f0c860' : '#8a7a62';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(170, s.y - 16, 820, 32);
+
+      ctx.fillStyle = ok ? '#f8ecd4' : '#b0a088';
+      ctx.font = 'bold 19px "KaiTi","楷体",serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`第${lv}关 · ${s.name}（${s.sub}）`, 195, s.y + 6);
+      ctx.textAlign = 'right';
+      ctx.fillText(ok ? '✓ 已完美收集' : '— 未完美', 965, s.y + 6);
+    });
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f0c860';
+    ctx.font = 'bold 23px "KaiTi","楷体",serif';
+    ctx.fillText('汉字演变长卷（点击卡片查看收集文字与释义）', W / 2, 428);
+
+    const chain = [
+      { id: 'oracle', label: '甲骨文', key: 'oracle日' },
+      { id: 'bronze', label: '金文', key: 'bronze鼎' },
+      { id: 'seal', label: '小篆', key: 'seal滨' },
+      { id: 'li', label: '隶书', key: 'li对' },
+      { id: 'kai', label: '楷书', key: 'kai天' }
+    ];
+    chain.forEach((c, i) => {
+      const cx = 230 + i * 175;
+      const cy = 452;
+      const active = ui.endingDetail === c.id;
+      ctx.fillStyle = active ? 'rgba(225,175,80,0.55)' : 'rgba(72,54,34,0.72)';
+      ctx.fillRect(cx - 58, cy, 116, 122);
+      ctx.strokeStyle = active ? '#fff0c0' : '#d4b47c';
+      ctx.lineWidth = active ? 3 : 2;
+      ctx.strokeRect(cx - 58, cy, 116, 122);
+
+      drawImageFit(images[c.key], cx - 40, cy + 8, 80, 80);
+      ctx.fillStyle = '#f5e2b8';
+      ctx.font = '18px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(c.label, cx, cy + 110);
+
+      if (i < 4) {
+        ctx.fillStyle = '#f0c860';
+        ctx.font = 'bold 24px "KaiTi","楷体",serif';
+        ctx.fillText('→', cx + 88, cy + 60);
+      }
+    });
+
+    ctx.fillStyle = '#dfc89c';
+    ctx.font = '20px "KaiTi","楷体",serif';
+    ctx.fillText(`完美收集关卡：${doneCount}/5 ｜ 背景音乐：${bgmEnabled ? '开启' : '关闭'}`, W / 2, 610);
+
+    drawBtn(W / 2 - 230, 632, 200, 42, '返回主地图', '#6d583c');
+    drawBtn(W / 2 + 30, 632, 200, 42, '重新开始', '#8a4b2c');
+
+    if (ui.endingDetail) drawEndingDetailModal(ui.endingDetail);
+  }
+
+  function drawEndingDetailModal(styleId) {
+    const map = {
+      oracle: { lv: 1, title: '甲骨文 · 收集文字与释义' },
+      bronze: { lv: 2, title: '金文 · 收集文字与释义' },
+      seal: { lv: 3, title: '小篆 · 收集文字与释义' },
+      li: { lv: 4, title: '隶书 · 收集文字与释义' },
+      kai: { lv: 5, title: '楷书 · 收集文字与释义' }
+    };
+    const info = map[styleId];
+    const data = levelData[info.lv];
+
+    ctx.fillStyle = 'rgba(10,6,3,0.82)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#eadac0';
+    ctx.fillRect(W / 2 - 440, 90, 880, 500);
+    ctx.strokeStyle = '#8a6b42';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(W / 2 - 440, 90, 880, 500);
+    ctx.strokeStyle = '#c9a450';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(W / 2 - 430, 100, 860, 480);
+
+    ctx.fillStyle = '#2b1b0c';
+    ctx.font = 'bold 30px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(info.title, W / 2, 144);
+
+    if (!perfectFlags[info.lv]) {
+      ctx.fillStyle = '#8a4b2c';
+      ctx.font = '19px "KaiTi","楷体",serif';
+      ctx.fillText('（该关卡尚未完美收集，以下为全部应收集字）', W / 2, 180);
+    }
+
+    const startX = 190;
+    const startY = 215;
+    const lineH = 54;
+    data.chars.forEach((ch, i) => {
+      const y = startY + i * lineH;
+      if (y > 520) return;
+      drawImageFit(images[data.keys[i]], startX - 28, y - 24, 48, 48);
+      ctx.fillStyle = '#2b1b0c';
+      ctx.font = 'bold 22px "KaiTi","楷体",serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${ch}：`, startX + 34, y + 6);
+      ctx.font = '19px "KaiTi","楷体",serif';
+      ctx.fillStyle = '#4a3a28';
+      wrapTextSingleLine(data.desc[ch] || '', startX + 92, y + 6, 690);
+    });
+
+    drawBtn(W / 2 - 70, 535, 140, 40, '关闭', '#8a4b2c');
+  }
+
+  function wrapTextSingleLine(text, x, y, maxWidth) {
+    let str = text;
+    if (ctx.measureText(str).width > maxWidth) {
+      while (str.length > 2 && ctx.measureText(str + '…').width > maxWidth) {
+        str = str.slice(0, -1);
+      }
+      str += '…';
+    }
+    ctx.fillText(str, x, y);
+  }
+
+  function wrapCentered(text, cx, y, maxWidth, lineHeight) {
+    ctx.textAlign = 'center';
+    let line = '';
+    let curY = y;
+    for (let i = 0; i < text.length; i++) {
+      const testLine = line + text[i];
+      if (ctx.measureText(testLine).width > maxWidth && line.length > 0) {
+        ctx.fillText(line, cx, curY);
+        line = text[i];
+        curY += lineHeight;
+      } else {
+        line = testLine;
+      }
+    }
+    if (line) ctx.fillText(line, cx, curY);
+  }
+
+  // ==================== 全局UI与弹窗 ====================
+  function drawGlobalUI() {
+    if (scene === 'level') {
+      drawBtn(20, 16, 86, 36, '背包', '#6d583c');
+      drawBtn(116, 16, 86, 36, '手记', '#6d583c');
+      drawBtn(W - 176, 16, 90, 36, '典籍库', '#6d583c');
+      drawBtn(W - 76, 16, 56, 36, '设置', '#6d583c');
+    }
+
+    if (ui.toast && Date.now() < ui.toastUntil) {
+      ctx.fillStyle = 'rgba(25,16,8,0.92)';
+      ctx.fillRect(W / 2 - 320, H - 92, 640, 46);
+      ctx.strokeStyle = '#d4b47c';
+      ctx.strokeRect(W / 2 - 320, H - 92, 640, 46);
+      ctx.fillStyle = '#f8ecd4';
+      ctx.font = '20px "KaiTi","楷体",serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(ui.toast, W / 2, H - 68);
+    }
+
+    if (ui.backpack) drawBackpackModal();
+    if (ui.note) drawModalPanel('手记 · 汉字释义', getNoteText());
+    if (ui.library) drawModalPanel('典籍库 · 拓展考据', levelData[currentLevel].knowledge);
+    if (ui.settings) drawSettingsModal();
+    if (ui.modal) drawPassModal();
+  }
+
+  function drawBackpackModal() {
+    ctx.fillStyle = 'rgba(15,10,5,0.8)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#eadac0';
+    ctx.fillRect(W / 2 - 390, H / 2 - 240, 780, 480);
+    ctx.strokeStyle = '#8a6b42';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(W / 2 - 390, H / 2 - 240, 780, 480);
+    ctx.strokeStyle = '#c9a450';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(W / 2 - 380, H / 2 - 230, 760, 460);
+
+    ctx.fillStyle = '#2b1b0c';
+    ctx.font = 'bold 30px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('背包 · 当前关卡已收集符文', W / 2, H / 2 - 180);
+
+    const items = getCollectedItemsForBackpack();
+    if (items.length === 0) {
+      ctx.font = '22px "KaiTi","楷体",serif';
+      ctx.fillText('还没有收集到符文，去场景里点击或配对试试吧。', W / 2, H / 2);
+    } else {
+      const startX = W / 2 - 310;
+      const startY = H / 2 - 125;
+      const colW = 100;
+      items.forEach((item, idx) => {
+        const col = idx % 6;
+        const row = Math.floor(idx / 6);
+        const x = startX + col * colW;
+        const y = startY + row * 105;
+
+        const selected = ui.backpackSelected && ui.backpackSelected.char === item.char;
+        ctx.fillStyle = selected ? 'rgba(218,168,74,0.55)' : 'rgba(90,70,45,0.22)';
+        ctx.fillRect(x - 38, y - 38, 76, 76);
+        ctx.strokeStyle = selected ? '#8a4b2c' : '#9b8a6b';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x - 38, y - 38, 76, 76);
+
+        drawImageFit(images[item.key], x - 30, y - 30, 60, 60);
+        ctx.fillStyle = '#2b1b0c';
+        ctx.font = 'bold 18px "KaiTi","楷体",serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(item.char, x, y + 52);
+      });
+
+      if (ui.backpackSelected) {
+        ctx.fillStyle = 'rgba(60,45,28,0.18)';
+        ctx.fillRect(W / 2 - 330, H / 2 + 55, 660, 95);
+        ctx.strokeStyle = '#9b8a6b';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(W / 2 - 330, H / 2 + 55, 660, 95);
+
+        ctx.fillStyle = '#2b1b0c';
+        ctx.font = 'bold 22px "KaiTi","楷体",serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`「${ui.backpackSelected.char}」释义与源流：`, W / 2 - 310, H / 2 + 86);
+
+        ctx.font = '19px "KaiTi","楷体",serif';
+        ctx.fillStyle = '#3d2e1b';
+        wrapText(ui.backpackSelected.desc, W / 2 - 310, H / 2 + 118, 620, 28);
+      } else {
+        ctx.fillStyle = '#6a4a2a';
+        ctx.font = '20px "KaiTi","楷体",serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('点击上方任意符文，查看它的本义与源流说明', W / 2, H / 2 + 95);
+      }
+    }
+
+    drawBtn(W / 2 - 60, H / 2 + 170, 120, 40, '关闭', '#8a4b2c');
+  }
+
+  function drawSettingsModal() {
+    ctx.fillStyle = 'rgba(15,10,5,0.8)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#eadac0';
+    ctx.fillRect(W / 2 - 280, H / 2 - 190, 560, 380);
+    ctx.strokeStyle = '#8a6b42';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(W / 2 - 280, H / 2 - 190, 560, 380);
+
+    ctx.fillStyle = '#2b1b0c';
+    ctx.font = 'bold 30px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('设置', W / 2, H / 2 - 130);
+
+    ctx.font = '21px "KaiTi","楷体",serif';
+    ctx.fillText('音效：开', W / 2, H / 2 - 60);
+
+    drawBtn(W / 2 - 110, H / 2 - 20, 220, 44, `背景音乐 BGM：${bgmEnabled ? '开' : '关'}`, bgmEnabled ? '#3e5a3e' : '#6d583c');
+    drawBtn(W / 2 - 110, H / 2 + 40, 220, 42, '重试播放 BGM', '#6d583c');
+    drawBtn(W / 2 - 110, H / 2 + 95, 220, 42, '重置本关', '#8a4b2c');
+    drawBtn(W / 2 - 60, H / 2 + 145, 120, 38, '关闭', '#6d583c');
+  }
+
+  function drawModalPanel(title, content) {
+    ctx.fillStyle = 'rgba(15,10,5,0.8)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#eadac0';
+    ctx.fillRect(W / 2 - 340, H / 2 - 190, 680, 380);
+    ctx.strokeStyle = '#8a6b42';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(W / 2 - 340, H / 2 - 190, 680, 380);
+
+    ctx.fillStyle = '#2b1b0c';
+    ctx.font = 'bold 28px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, W / 2, H / 2 - 135);
+
+    ctx.font = '20px "KaiTi","楷体",serif';
+    wrapText(content, W / 2 - 290, H / 2 - 80, 580, 34);
+
+    drawBtn(W / 2 - 60, H / 2 + 100, 120, 42, '关闭', '#8a4b2c');
+  }
+
+  function drawPassModal() {
+    const m = ui.modal;
+    ctx.fillStyle = 'rgba(15,10,5,0.82)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#eadac0';
+    ctx.fillRect(W / 2 - 350, H / 2 - 220, 700, 440);
+    ctx.strokeStyle = '#8a6b42';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(W / 2 - 350, H / 2 - 220, 700, 440);
+
+    ctx.fillStyle = '#2b1b0c';
+    ctx.font = 'bold 32px "KaiTi","楷体",serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(m.title, W / 2, H / 2 - 160);
+
+    ctx.font = '22px "KaiTi","楷体",serif';
+    wrapText(m.passText, W / 2 - 300, H / 2 - 90, 600, 36);
+
+    ctx.fillStyle = '#6a4a2a';
+    ctx.font = '19px "KaiTi","楷体",serif';
+    wrapText('文化知识点：' + m.knowledge, W / 2 - 300, H / 2 + 20, 600, 30);
+
+    drawBtn(W / 2 - 110, H / 2 + 140, 220, 50, m.nextBtn, '#8a4b2c');
+  }
+
+  function wrapText(text, x, y, maxWidth, lineHeight) {
+    ctx.textAlign = 'left';
+    let line = '';
+    let curY = y;
+    for (let i = 0; i < text.length; i++) {
+      const testLine = line + text[i];
+      if (ctx.measureText(testLine).width > maxWidth && line.length > 0) {
+        ctx.fillText(line, x, curY);
+        line = text[i];
+        curY += lineHeight;
+      } else {
+        line = testLine;
+      }
+    }
+    if (line) ctx.fillText(line, x, curY);
+  }
+
+  function getCollectedItemsForBackpack() {
+    if (currentLevel === 1) {
+      return [...st.matched].map(i => ({
+        char: levelData[1].chars[i],
+        desc: levelData[1].desc[levelData[1].chars[i]],
+        key: levelData[1].keys[i]
+      }));
+    }
+    if (currentLevel === 2) {
+      return [...st.traced].map(i => ({
+        char: levelData[2].chars[i],
+        desc: levelData[2].desc[levelData[2].chars[i]],
+        key: levelData[2].keys[i]
+      }));
+    }
+    if (currentLevel === 3) {
+      return [...st.rubbed].map(i => ({
+        char: levelData[3].chars[i],
+        desc: levelData[3].desc[levelData[3].chars[i]],
+        key: levelData[3].keys[i]
+      }));
+    }
+    if (currentLevel === 4) {
+      if (st.bambooSolved) {
+        return levelData[4].chars.map((ch, i) => ({
+          char: ch,
+          desc: levelData[4].desc['对酒当歌，人生几何'],
+          key: levelData[4].keys[i]
+        }));
+      }
+      return [];
+    }
+    if (currentLevel === 5) {
+      return [...st.collectedKai].map(i => ({
+        char: levelData[5].chars[i],
+        desc: levelData[5].desc[levelData[5].chars[i]],
+        key: levelData[5].keys[i]
+      }));
+    }
+    return [];
+  }
+
+  function getNoteText() {
+    if (currentLevel === 1) {
+      return [...st.matched].map(i => `${levelData[1].chars[i]}：${levelData[1].desc[levelData[1].chars[i]]}`).join('\n') || '配对成功后自动记录。';
+    }
+    if (currentLevel === 2) {
+      return [...st.traced].map(i => `${levelData[2].chars[i]}：${levelData[2].desc[levelData[2].chars[i]]}`).join('\n') || '描摹识读后自动记录。';
+    }
+    if (currentLevel === 3) {
+      return [...st.rubbed].map(i => `${levelData[3].chars[i]}：${levelData[3].desc[levelData[3].chars[i]]}`).join('\n') || '拓印成功后自动记录。';
+    }
+    if (currentLevel === 4) {
+      return levelData[4].desc['对酒当歌，人生几何'];
+    }
+    if (currentLevel === 5) {
+      return [...st.collectedKai].map(i => `${levelData[5].chars[i]}：${levelData[5].desc[levelData[5].chars[i]]}`).join('\n') || '收录符文后记录。';
+    }
+    return '';
+  }
+
+  // ==================== 主循环 ====================
+  function render(ts) {
+    timeAcc = ts || 0;
+    ctx.clearRect(0, 0, W, H);
+    if (scene === 'cover') drawCover();
+    else if (scene === 'map') drawMap();
+    else if (scene === 'level') {
+      if (currentLevel === 1) drawLevel1();
+      else if (currentLevel === 2) drawLevel2();
+      else if (currentLevel === 3) drawLevel3();
+      else if (currentLevel === 4) drawLevel4();
+      else if (currentLevel === 5) drawLevel5();
+      drawGlobalUI();
+    } else if (scene === 'ending') {
+      drawEnding();
+    }
+    requestAnimationFrame(render);
+  }
+
+  // ==================== 鼠标事件 ====================
+  function getMouse(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left) * (W / rect.width),
+      y: (e.clientY - rect.top) * (H / rect.height)
+    };
+  }
+
+  canvas.addEventListener('mousedown', (e) => {
+    tryPlayBgm();
+    const { x, y } = getMouse(e);
+
+    if (scene === 'cover') {
+      if (inRect(x, y, W / 2 - 130, 419, 260, 62)) {
+        scene = 'map';
+      }
+      return;
+    }
+
+    if (scene === 'map') {
+      const nodes = [
+        { id: 1, x: 180, y: 300 }, { id: 2, x: 380, y: 430 },
+        { id: 3, x: 580, y: 280 }, { id: 4, x: 780, y: 440 },
+        { id: 5, x: 970, y: 310 }
+      ];
+      for (const n of nodes) {
+        if (Math.hypot(x - n.x, y - n.y) <= 55 && n.id <= unlockedLevel) {
+          currentLevel = n.id;
+          resetLevel(n.id);
+          scene = 'level';
+          toast(levelData[n.id].enterText, 3200);
+          return;
+        }
+      }
+      return;
+    }
+
+    if (scene === 'ending') {
+      if (ui.endingDetail) {
+        if (inRect(x, y, W / 2 - 70, 535, 140, 40)) {
+          ui.endingDetail = null;
+        }
+        return;
+      }
+
+      const chain = [
+        { id: 'oracle', cx: 230, cy: 452 },
+        { id: 'bronze', cx: 405, cy: 452 },
+        { id: 'seal', cx: 580, cy: 452 },
+        { id: 'li', cx: 755, cy: 452 },
+        { id: 'kai', cx: 930, cy: 452 }
+      ];
+      for (const c of chain) {
+        if (inRect(x, y, c.cx - 58, c.cy, 116, 122)) {
+          ui.endingDetail = c.id;
+          return;
+        }
+      }
+
+      if (inRect(x, y, W / 2 - 230, 632, 200, 42)) {
+        scene = 'map';
+      }
+      if (inRect(x, y, W / 2 + 30, 632, 200, 42)) {
+        unlockedLevel = 1;
+        perfectFlags = { 1: false, 2: false, 3: false, 4: false, 5: false };
+        currentLevel = 1;
+        resetLevel(1);
+        scene = 'cover';
+      }
+      return;
+    }
+
+    if (ui.backpack) {
+      if (inRect(x, y, W / 2 - 60, H / 2 + 170, 120, 40)) {
+        ui.backpack = false;
+        return;
+      }
+      const items = getCollectedItemsForBackpack();
+      const startX = W / 2 - 310;
+      const startY = H / 2 - 125;
+      const colW = 100;
+      for (let idx = 0; idx < items.length; idx++) {
+        const col = idx % 6;
+        const row = Math.floor(idx / 6);
+        const ix = startX + col * colW;
+        const iy = startY + row * 105;
+        if (inRect(x, y, ix - 38, iy - 38, 76, 76)) {
+          ui.backpackSelected = items[idx];
+          return;
+        }
+      }
+      return;
+    }
+
+    if (ui.modal) {
+      if (inRect(x, y, W / 2 - 110, H / 2 + 140, 220, 50)) {
+        ui.modal = null;
+        scene = 'map';
+      }
+      return;
+    }
+
+    if (ui.note || ui.library) {
+      if (inRect(x, y, W / 2 - 60, H / 2 + 100, 120, 42)) {
+        ui.note = ui.library = false;
+      }
+      return;
+    }
+
+    if (ui.settings) {
+      if (inRect(x, y, W / 2 - 60, H / 2 + 145, 120, 38)) {
+        ui.settings = false;
+        return;
+      }
+      if (inRect(x, y, W / 2 - 110, H / 2 - 20, 220, 44)) {
+        bgmEnabled = !bgmEnabled;
+        if (bgmEnabled) {
+          bgmStarted = false;
+          tryPlayBgm();
+        } else {
+          bgm.pause();
+        }
+        return;
+      }
+      if (inRect(x, y, W / 2 - 110, H / 2 + 40, 220, 42)) {
+        bgm.pause();
+        bgm.currentTime = 0;
+        bgmStarted = false;
+        tryPlayBgm();
+        toast('已重新尝试播放背景音乐');
+        return;
+      }
+      if (inRect(x, y, W / 2 - 110, H / 2 + 95, 220, 42)) {
+        resetLevel(currentLevel);
+        ui.settings = false;
+        toast('本关进度已重置');
+      }
+      return;
+    }
+
+    if (inRect(x, y, 20, 16, 86, 36)) { ui.backpack = !ui.backpack; ui.backpackSelected = null; return; }
+    if (inRect(x, y, 116, 16, 86, 36)) { ui.note = !ui.note; return; }
+    if (inRect(x, y, W - 176, 16, 90, 36)) { ui.library = !ui.library; return; }
+    if (inRect(x, y, W - 76, 16, 56, 36)) { ui.settings = !ui.settings; return; }
+
+    if (currentLevel === 1) {
+      for (let i = 0; i < 6; i++) {
+        const ox = 140 + i * 145 - scrollX[1];
+        const oy = 235 + (i % 2) * 44;
+        if (inRect(x, y, ox - 52, oy - 58, 104, 116) && !st.matched.has(i)) {
+          st.selectedOracle = i;
+          return;
+        }
+      }
+      const shuffled = ['山', '水', '日', '禾', '月', '雨'];
+      for (let idx = 0; idx < 6; idx++) {
+        const bx = 175 + idx * 140, by = 505;
+        if (inRect(x, y, bx, by, 96, 54)) {
+          const ch = shuffled[idx];
+          const target = levelData[1].chars.indexOf(ch);
+          if (st.selectedOracle === target && !st.matched.has(target)) {
+            st.matched.add(target);
+            toast(`配对成功：${ch} —— ${levelData[1].desc[ch]}`);
+            st.selectedOracle = -1;
+            if (st.matched.size === 6) completeLevel(1);
+          } else {
+            ui.failCount++;
+            toast('观察象形模样，再试一试');
+          }
+          return;
+        }
+      }
+      return;
+    }
+
+    if (currentLevel === 2) {
+      if (st.activeTrace >= 0) {
+        if (inRect(x, y, 170, 125, 86, 34)) {
+          st.activeTrace = -1;
+          st.traceCoverage = 0;
+          st.traceOptions = [];
+          return;
+        }
+        if (st.traceCoverage >= 85) {
+          const idx = st.activeTrace;
+          const ch = levelData[2].chars[idx];
+          if (st.traceOptions.length !== 4) {
+            st.traceOptions = shuffleArr([ch, ...levelData[2].distractors[ch]]);
+          }
+          for (let i = 0; i < 4; i++) {
+            const bx = 360 + (i % 2) * 220;
+            const by = 490 + Math.floor(i / 2) * 42;
+            if (inRect(x, y, bx, by, 190, 36)) {
+              if (st.traceOptions[i] === ch) {
+                st.traced.add(idx);
+                toast(`识读成功：${ch} —— ${levelData[2].desc[ch]}`);
+                st.activeTrace = -1;
+                st.traceCoverage = 0;
+                st.traceOptions = [];
+                if (st.traced.size === 6) completeLevel(2);
+              } else {
+                ui.failCount++;
+                toast('再观察字形特征，选出正确的字。');
+              }
+              return;
+            }
+          }
+        }
+        return;
+      }
+
+      for (let i = 0; i < 6; i++) {
+        const ox = 140 + i * 150 - scrollX[2];
+        const oy = 230 + (i % 2) * 90;
+        if (inRect(x, y, ox - 54, oy - 54, 108, 108) && !st.traced.has(i)) {
+          st.activeTrace = i;
+          st.traceCoverage = 0;
+          const ch = levelData[2].chars[i];
+          st.traceOptions = shuffleArr([ch, ...levelData[2].distractors[ch]]);
+          return;
+        }
+      }
+      return;
+    }
+
+    if (currentLevel === 3) {
+      if (st.activeStone >= 0) {
+        if (inRect(x, y, 160, 130, 84, 34)) {
+          st.activeStone = -1;
+          st.inkAmount = 0;
+          st.rollerInk = 0;
+          st.rollerX = 255;
+          st.rollerY = 330;
+          return;
+        }
+        if (Math.hypot(x - st.rollerX, y - st.rollerY) <= 55) {
+          st.rollerDragging = true;
+          st.lastRollerX = x;
+          return;
+        }
+        if (inRect(x, y, 520, 475, 190, 48)) {
+          const idx = st.activeStone;
+          if (st.inkAmount >= 60 && st.inkAmount <= 85) {
+            st.rubbed.add(idx);
+            toast(`拓印成功：${levelData[3].chars[idx]} —— ${levelData[3].desc[levelData[3].chars[idx]]}`);
+            st.activeStone = -1;
+            st.inkAmount = 0;
+            st.rollerInk = 0;
+            st.rollerX = 255;
+            st.rollerY = 330;
+            if (st.rubbed.size === 6) completeLevel(3);
+          } else if (st.inkAmount < 60) {
+            toast('墨还不够，先在左侧墨盘蘸墨，再滚动上墨');
+          } else {
+            toast('墨色太重，墨要均匀，不要反复堆墨');
+          }
+          return;
+        }
+        return;
+      }
+
+      for (let i = 0; i < 6; i++) {
+        const ox = 170 + i * 150 - scrollX[3];
+        const oy = 310 + (i % 2) * 70;
+        if (inRect(x, y, ox - 55, oy - 65, 110, 130) && !st.rubbed.has(i)) {
+          st.activeStone = i;
+          st.inkAmount = 0;
+          st.rollerInk = 0;
+          st.rollerX = 255;
+          st.rollerY = 330;
+          toast(`石刻移入拓印：「${levelData[3].chars[i]}」`);
+          return;
+        }
+      }
+      return;
+    }
+
+    if (currentLevel === 4) {
+      if (!st.hiddenXiFound) {
+        const xiX = 920 - scrollX[4], xiY = 390;
+        if (Math.hypot(x - xiX, y - xiY) <= 30) {
+          st.hiddenXiFound = true;
+          toast('隐藏符文【息】已收录');
+          return;
+        }
+      }
+      if (!st.bambooSolved) {
+        for (let i = 0; i < 8; i++) {
+          const bx = 170 + i * 104;
+          if (inRect(x, y, bx - 38, 205, 76, 160)) {
+            st.draggingBamboo = i;
+            return;
+          }
+        }
+        if (inRect(x, y, W / 2 - 110, 480, 220, 52)) {
+          const target = [0, 1, 2, 3, 4, 5, 6, 7];
+          if (st.bambooOrder.every((v, i) => v === target[i])) {
+            st.bambooSolved = true;
+            completeLevel(4);
+          } else {
+            ui.failCount++;
+            toast('读一读句子，理顺先民的话语');
+          }
+          return;
+        }
+      }
+      return;
+    }
+
+    if (currentLevel === 5) {
+      for (let slot = 0; slot < 8; slot++) {
+        const charIdx = st.kaiSlotOrder[slot];
+        const ox = 150 + (slot % 4) * 225 - scrollX[5] * 0.7;
+        const oy = 210 + Math.floor(slot / 4) * 155;
+        if (inRect(x, y, ox - 52, oy - 52, 104, 104) && !st.collectedKai.has(charIdx)) {
+          st.collectedKai.add(charIdx);
+          toast(`一枚楷书符文收入典籍库：${levelData[5].chars[charIdx]}`);
+          return;
+        }
+      }
+      levelData[5].chars.forEach((ch, i) => {
+        if (!st.collectedKai.has(i)) return;
+        const bx = 210 + i * 95;
+        if (inRect(x, y, bx, 610, 66, 40)) {
+          if (st.codeSeq.length < 8 && !st.codeSeq.includes(ch)) {
+            st.codeSeq.push(ch);
+            if (st.codeSeq.length === 8) {
+              const answer = ['天', '地', '玄', '黄', '宇', '宙', '洪', '荒'];
+              if (st.codeSeq.every((v, k) => v === answer[k])) {
+                st.codeSolved = true;
+                completeLevel(5);
+              } else {
+                ui.failCount++;
+                toast('读一读短句，理顺字句的先后。');
+                st.codeSeq = [];
+              }
+            }
+          }
+          return;
+        }
+      });
+      if (inRect(x, y, W - 150, 610, 90, 40)) {
+        st.codeSeq.pop();
+        return;
+      }
+      return;
+    }
+
+    if (scene === 'level') {
+      dragging = true;
+      dragStartMouseX = x;
+      dragStartScroll = scrollX[currentLevel];
+    }
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    const { x, y } = getMouse(e);
+
+    if (scene === 'level' && currentLevel === 3 && st.activeStone >= 0 && st.rollerDragging) {
+      st.rollerX = Math.max(190, Math.min(840, x));
+      st.rollerY = Math.max(190, Math.min(450, y));
+
+      const dx = Math.abs(st.rollerX - st.lastRollerX);
+      st.lastRollerX = st.rollerX;
+
+      if (st.rollerX >= 190 && st.rollerX <= 380 && st.rollerY >= 210 && st.rollerY <= 420) {
+        st.rollerInk = Math.min(100, st.rollerInk + dx * 0.45 + 1.2);
+      }
+
+      if (st.rollerX >= 450 && st.rollerX <= 840 && st.rollerY >= 190 && st.rollerY <= 440) {
+        if (st.rollerInk > 10) {
+          st.inkAmount = Math.min(100, st.inkAmount + dx * 0.22 + 0.8);
+          st.rollerInk = Math.max(0, st.rollerInk - dx * 0.06 - 0.25);
+        } else {
+          toast('墨辊没墨了，先到左侧墨盘蘸墨');
+        }
+      }
+      return;
+    }
+
+    if (dragging) {
+      const dx = x - dragStartMouseX;
+      scrollX[currentLevel] = Math.max(-MAX_SCROLL, Math.min(MAX_SCROLL, dragStartScroll - dx));
+      return;
+    }
+
+    if (scene === 'level' && currentLevel === 2 && st.activeTrace >= 0 && st.traceCoverage < 85) {
+      if (x >= 400 && x <= 760 && y >= 170 && y <= 430) {
+        st.traceCoverage = Math.min(100, st.traceCoverage + 1.4);
+      }
+    }
+  });
+
+  canvas.addEventListener('mouseup', () => {
+    dragging = false;
+    st.rollerDragging = false;
+
+    if (scene === 'level' && currentLevel === 4 && st.draggingBamboo >= 0) {
+      const rect = canvas.getBoundingClientRect();
+      const x = ((window.event?.clientX || 0) - rect.left) * (W / rect.width);
+      const targetIdx = Math.max(0, Math.min(7, Math.floor((x - 132) / 104)));
+      const from = st.draggingBamboo;
+      if (targetIdx !== from) {
+        const item = st.bambooOrder.splice(from, 1)[0];
+        st.bambooOrder.splice(targetIdx, 0, item);
+      }
+      st.draggingBamboo = -1;
+    }
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    dragging = false;
+    st.rollerDragging = false;
+    st.draggingBamboo = -1;
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'b' || e.key === 'B') {
+      if (scene === 'level') {
+        ui.backpack = !ui.backpack;
+        ui.backpackSelected = null;
+      }
+    }
+    if (scene !== 'level') return;
+    if (e.key >= '1' && e.key <= '5') {
+      const lv = parseInt(e.key, 10);
+      if (lv <= unlockedLevel) {
+        currentLevel = lv;
+        resetLevel(lv);
+        toast(`切换至：${levelData[lv].title}`);
+      } else {
+        toast('该关卡尚未解锁');
+      }
+    }
+    if (e.key === '0') {
+      resetLevel(currentLevel);
+      toast('本关进度已重置');
+    }
+  });
+
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
